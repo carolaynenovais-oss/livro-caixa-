@@ -2140,7 +2140,7 @@ function payLoanSheet(l){
   openSheet(out?`Recebimento de ${l.pessoa}`:`Pagamento para ${l.pessoa}`,[
     {id:"valor",label:"Valor (R$)",type:"money",help:`Falta ${brl(loanFalta(l))}.`},
     {id:"data",label:"Data",type:"date",value:TODAY},
-    {id:"conta",label:out?"Entrou em (banco ou cofrinho)":"Saiu de (banco ou cofrinho)",type:"select",options:loanSrcOptions("Não sei / não lembro (só desconta da dívida)"),value:"",wide:true,help:"Se não lembra para onde foi o dinheiro, deixe assim. O valor só sai da dívida e não mexe em conta, cofrinho nem no mês."}
+    {id:"conta",label:out?"Entrou em (banco ou cofrinho)":"Saiu de (banco ou cofrinho)",type:"select",options:loanSrcOptions("Não sei / não lembro (só desconta da dívida)"),value:(isJarSrc(l.conta)&&S.cofrinhos.some(j=>"cofre:"+j.id===l.conta))?l.conta:"",wide:true,help:isJarSrc(l.conta)?(out?"Este empréstimo saiu de um cofrinho, então já deixei ele marcado: o dinheiro volta direto para lá, sem passar pela conta corrente. Se caiu em outro lugar, troque aqui.":"Este empréstimo entrou num cofrinho, então já deixei ele marcado. Se pagou de outro lugar, troque aqui."):"Se não lembra para onde foi o dinheiro, deixe assim. O valor só sai da dívida e não mexe em conta, cofrinho nem no mês."}
   ],"Registrar", async v=>{
     const valor=money(v.valor,"Informe um valor maior que zero.");
     if(valor>loanFalta(l)) throw new Error(`Falta só ${brl(loanFalta(l))}. Informe até esse valor.`);
