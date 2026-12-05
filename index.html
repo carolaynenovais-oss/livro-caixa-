@@ -998,11 +998,18 @@ const fixaPay = f => f.tipo==="cofrinho" ? `${f.conta?"Da "+contaNome(f.conta):"
 
 /* ---------- cofrinhos e empréstimos ---------- */
 // movimentos de empréstimo ligados a um cofrinho (saiu do cofrinho / voltou para ele)
+// o dinheiro do empréstimo SAIU do cofrinho? (emprestei = sempre saiu; peguei = saiu só se foi marcado "peguei do meu cofre")
+const loanJarSaiu = l => l.direcao!=="peguei" || l.cofreSaiu===true;
+const loanJarSign = l => loanJarSaiu(l) ? -1 : 1;
+// "peguei emprestado do meu próprio cofrinho": dívida comigo mesma, não entra em "você deve"
+const loanSelf = l => l.direcao==="peguei" && l.cofreSaiu===true && isJarSrc(l.conta);
+const loanDescIni = l => l.direcao!=="peguei" ? `Emprestado para ${l.pessoa}` : l.cofreSaiu ? `Tirado do cofrinho (${l.pessoa})` : `Empréstimo de ${l.pessoa}`;
+const loanDescPag = l => l.direcao!=="peguei" ? `${l.pessoa} devolveu` : l.cofreSaiu ? `Devolvido ao cofrinho (${l.pessoa})` : `Pago para ${l.pessoa}`;
 function jarLoanMovs(j){
   const k="cofre:"+j.id, out=[];
-  S.emprestimos.forEach(l=>{ const emp=l.direcao!=="peguei";
-    if(l.conta===k) out.push({l,data:l.data,valor:emp?-l.valor:l.valor,desc:emp?`Emprestado para ${l.pessoa}`:`Empréstimo de ${l.pessoa}`,obs:String(l.obs||"").replace(/^Saiu do cofrinho [^·]*(· )?/,"").trim()});
-    (l.pagamentos||[]).forEach(p=>{ if(p.conta===k) out.push({l,p,data:p.data,valor:emp?p.valor:-p.valor,desc:emp?`${l.pessoa} devolveu`:`Pago para ${l.pessoa}`}); });
+  S.emprestimos.forEach(l=>{ const sg=loanJarSign(l);
+    if(l.conta===k) out.push({l,data:l.data,valor:sg*l.valor,desc:loanDescIni(l),obs:String(l.obs||"").replace(/^Saiu do cofrinho [^·]*(· )?/,"").trim()});
+    (l.pagamentos||[]).forEach(p=>{ if(p.conta===k) out.push({l,p,data:p.data,valor:-sg*p.valor,desc:loanDescPag(l)}); });
   });
   return out;
 }
@@ -1033,10 +1040,10 @@ function monthLines(y,m){
   }));
   S.emprestimos.forEach(l=>{
     const out=l.direcao!=="peguei";
-    if(inM(l.data)) L.push({data:l.data,g:"emprestimo",desc:out?`Emprestado para ${l.pessoa}`:`Empréstimo de ${l.pessoa}`,sub:["Empréstimo",contaNome(l.conta)].filter(Boolean).join(" · "),v:out?-l.valor:l.valor,ex:l.exemplo,goLoan:true,jar:!l.conta||isJarSrc(l.conta)});
+    if(inM(l.data)) L.push({data:l.data,g:"emprestimo",desc:isJarSrc(l.conta)?loanDescIni(l):out?`Emprestado para ${l.pessoa}`:`Empréstimo de ${l.pessoa}`,sub:["Empréstimo",contaNome(l.conta)].filter(Boolean).join(" · "),v:isJarSrc(l.conta)?loanJarSign(l)*l.valor:(out?-l.valor:l.valor),ex:l.exemplo,goLoan:true,jar:!l.conta||isJarSrc(l.conta)});
     (l.pagamentos||[]).forEach(p=>{ if(!inM(p.data)) return;
       const ab=p.tipo==="abatimento";
-      L.push({data:p.data,g:"emprestimo",desc:ab?`${l.pessoa}: abatido com outra dívida`:out?`${l.pessoa} devolveu`:`Pagamento para ${l.pessoa}`,sub:ab?"Empréstimo · abatimento, sem dinheiro movimentado":["Empréstimo",contaNome(p.conta)].filter(Boolean).join(" · "),v:out?p.valor:-p.valor,ex:l.exemplo,loanPay:[l,p],jar:ab||!p.conta||isJarSrc(p.conta)}); });
+      L.push({data:p.data,g:"emprestimo",desc:ab?`${l.pessoa}: abatido com outra dívida`:isJarSrc(p.conta)?loanDescPag(l):out?`${l.pessoa} devolveu`:`Pagamento para ${l.pessoa}`,sub:ab?"Empréstimo · abatimento, sem dinheiro movimentado":["Empréstimo",contaNome(p.conta)].filter(Boolean).join(" · "),v:isJarSrc(p.conta)?-loanJarSign(l)*p.valor:(out?p.valor:-p.valor),ex:l.exemplo,loanPay:[l,p],jar:ab||!p.conta||isJarSrc(p.conta)}); });
   });
   return L;
 }
@@ -1106,7 +1113,7 @@ function renderInicio(){
   const bankT=sum(S.contas,c=>bankSaldo(c,F));
   const jarT=sum(S.cofrinhos,jarSaldo);
   const receber=sum(S.emprestimos.filter(l=>l.direcao!=="peguei"),loanFalta);
-  const dever=sum(S.emprestimos.filter(l=>l.direcao==="peguei"),loanFalta);
+  const dever=sum(S.emprestimos.filter(l=>l.direcao==="peguei"&&!loanSelf(l)),loanFalta);
   let fat=0; S.cartoes.forEach(c=>{ const ok=openKey(c); [...new Set(P.filter(p=>p.card===c.id).map(p=>p.key))].forEach(k=>{ if(k<=ok) fat+=fatFalta(c,k); }); });
   const pendFx=S.fixas.filter(f=>fixaState(f,NOWKEY)==="pendente").length;
   const priv=document.body.classList.contains("privado");
@@ -1168,7 +1175,7 @@ function renderPatrimonio(v){
   const el=$("patrimonio"); if(!S.contas.length && !S.cofrinhos.length && !S.emprestimos.length){ el.hidden=true; return; } el.hidden=false;
   const tot=v.bankT+v.jarT+v.receber-v.dever-v.fat;
   const pts=[]; for(let k=11;k>=0;k--){ const key=addM(NOWKEY,-k), [y,m]=key.split("-").map(Number), d=k===0?TODAY:iso(new Date(y,m,0));
-    const val=bankTotalAt(d)+sum(S.cofrinhos,j=>jarSaldoAt(j,d))+sum(S.emprestimos.filter(l=>l.direcao!=="peguei"),l=>loanFaltaAt(l,d))-sum(S.emprestimos.filter(l=>l.direcao==="peguei"),l=>loanFaltaAt(l,d));
+    const val=bankTotalAt(d)+sum(S.cofrinhos,j=>jarSaldoAt(j,d))+sum(S.emprestimos.filter(l=>l.direcao!=="peguei"),l=>loanFaltaAt(l,d))-sum(S.emprestimos.filter(l=>l.direcao==="peguei"&&!loanSelf(l)),l=>loanFaltaAt(l,d));
     pts.push({key,val}); }
   const W=340,H=150,L=8,R=8,T=14,B=24, mn=Math.min(0,...pts.map(p=>p.val)), mx=Math.max(1,...pts.map(p=>p.val)), x=i=>L+i*(W-L-R)/(pts.length-1), y=val=>T+(H-T-B)*(1-(val-mn)/((mx-mn)||1));
   const line=pts.map((p,i)=>`${i?"L":"M"}${x(i).toFixed(1)},${y(p.val).toFixed(1)}`).join(" "), area=line+` L${x(pts.length-1).toFixed(1)},${y(mn).toFixed(1)} L${x(0).toFixed(1)},${y(mn).toFixed(1)} Z`;
@@ -1523,11 +1530,11 @@ function loanPayEditSheet(l,p){
   const out=l.direcao!=="peguei";
   openSheet(out?`Editar recebimento: ${l.pessoa}`:`Editar pagamento: ${l.pessoa}`,[
     {id:"valor",label:"Valor (R$)",type:"money",value:cents(p.valor)},{id:"data",label:"Data",type:"date",value:p.data},
-    {id:"conta",label:out?"Entrou em":"Saiu de",type:"select",options:loanSrcOptions("Não sei / não lembro (só desconta da dívida)"),value:p.conta||"",wide:true}
+    {id:"conta",label:(out||loanSelf(l))?"Entrou em":"Saiu de",type:"select",options:loanSrcOptions("Não sei / não lembro (só desconta da dívida)"),value:p.conta||"",wide:true}
   ],"Salvar", async v=>{ const valor=money(v.valor,"Informe um valor maior que zero."), max=loanFalta(l)+p.valor;
     if(valor>max) throw new Error(`Esse empréstimo aceita até ${brl(max)} neste pagamento.`);
     await store.update("emprestimos",l.id,{pagamentos:(l.pagamentos||[]).map(i=>i.id===p.id?{...i,valor,data:need(v.data,"Escolha a data."),conta:v.conta}:i)});
-    if(isJarSrc(v.conta) && v.conta!==p.conta) setTimeout(()=>dupJarSheet(v.conta,out?"guardar":"retirar",valor,l.pessoa),0); });
+    if(isJarSrc(v.conta) && v.conta!==p.conta) setTimeout(()=>dupJarSheet(v.conta,loanJarSaiu(l)?"guardar":"retirar",valor,l.pessoa),0); });
 }
 function ajusteEditSheet(c,a){
   openSheet("Editar ajuste de saldo",[
@@ -2117,36 +2124,38 @@ function loanSheet(l,pre){
     {id:"data",label:"Data",type:"date",value:l?.data||TODAY},
     {id:"prev",label:"Combinado até (opcional)",type:"date",value:l?.previsao||""},
     {id:"conta",label:"Saiu de / entrou em",type:"select",options:loanSrcOptions("Não sei / não lembro (só registra a dívida)"),value:l?l.conta||"":(pre?.conta||""),help:"Banco ou cofrinho de onde o dinheiro saiu (ou para onde entrou)."},
+    {id:"sentido",label:"Se escolheu um cofrinho: o dinheiro...",type:"select",options:[["saiu","Saiu do cofrinho (peguei do meu cofre) · fica negativo"],["entrou","Entrou no cofrinho (peguei de alguém e guardei)"]],value:l?(l.cofreSaiu?"saiu":(l.direcao==="peguei"?"entrou":"saiu")):"saiu",wide:true,help:"Só vale para \"Peguei emprestado\" com cofrinho. Em \"Emprestei\", o dinheiro sempre sai do cofrinho."},
     {id:"obs",label:"Observação (opcional)",value:l?.obs,ph:"Ex.: em 3 vezes"}
   ], l?"Salvar":"Registrar", async v=>{
     const valor=money(v.valor,"Informe o valor do empréstimo.");
     const total=money(v.total,"O total a devolver precisa ser um valor maior que zero.",true)||valor;
     if(total<valor) throw new Error("O total a devolver não pode ser menor que o valor emprestado.");
-    if(v.dir==="emprestei" && isJarSrc(v.conta)){
+    const saiuCofre=isJarSrc(v.conta) && (v.dir==="emprestei" || v.sentido==="saiu");
+    if(saiuCofre){
       const j=S.cofrinhos.find(x=>"cofre:"+x.id===v.conta);
-      const k=v.conta, sinal=l&&l.direcao==="peguei"?-1:1;
-      const velho=l?(l.conta===k?-sinal*l.valor:0)+sum((l.pagamentos||[]).filter(p=>p.conta===k),p=>sinal*p.valor):0;
-      const volta=sum((l?.pagamentos||[]).filter(p=>p.conta===k),p=>p.valor);
-      const disp=jarSaldo(j)-velho+volta;
+      const k=v.conta;
+      const velho=(l&&l.conta===k)?loanJarSign(l)*l.valor:0;
+      const disp=jarSaldo(j)-velho;
       if(valor>disp) throw new Error(`O cofrinho ${j.nome} tem ${brl(disp)}. Escolha um valor até esse ou outro lugar de onde o dinheiro saiu.`);
     }
-    const o={direcao:v.dir,pessoa:need(v.pessoa,"Escreva o nome da pessoa."),valor,aReceber:total,data:need(v.data,"Escolha a data."),previsao:v.prev||"",obs:v.obs,conta:v.conta};
+    const o={direcao:v.dir,pessoa:need(v.pessoa,"Escreva o nome da pessoa."),valor,aReceber:total,data:need(v.data,"Escolha a data."),previsao:v.prev||"",obs:v.obs,conta:v.conta,cofreSaiu:v.dir==="peguei" && isJarSrc(v.conta) && v.sentido==="saiu"};
     if(l) await store.update("emprestimos",l.id,o); else await store.add("emprestimos",{...o,pagamentos:[],criado:Date.now()});
-    if(isJarSrc(v.conta) && (!l || l.conta!==v.conta)) setTimeout(()=>dupJarSheet(v.conta,v.dir==="emprestei"?"retirar":"guardar",valor,o.pessoa),0);
+    if(isJarSrc(v.conta) && (!l || l.conta!==v.conta)) setTimeout(()=>dupJarSheet(v.conta,saiuCofre?"retirar":"guardar",valor,o.pessoa),0);
   });
 }
 function payLoanSheet(l){
   const out=l.direcao!=="peguei";
-  openSheet(out?`Recebimento de ${l.pessoa}`:`Pagamento para ${l.pessoa}`,[
+  const self=loanSelf(l), entra=out||self;
+  openSheet(out?`Recebimento de ${l.pessoa}`:self?`Devolver ao cofrinho (${l.pessoa})`:`Pagamento para ${l.pessoa}`,[
     {id:"valor",label:"Valor (R$)",type:"money",help:`Falta ${brl(loanFalta(l))}.`},
     {id:"data",label:"Data",type:"date",value:TODAY},
-    {id:"conta",label:out?"Entrou em (banco ou cofrinho)":"Saiu de (banco ou cofrinho)",type:"select",options:loanSrcOptions("Não sei / não lembro (só desconta da dívida)"),value:(isJarSrc(l.conta)&&S.cofrinhos.some(j=>"cofre:"+j.id===l.conta))?l.conta:"",wide:true,help:isJarSrc(l.conta)?(out?"Este empréstimo saiu de um cofrinho, então já deixei ele marcado: o dinheiro volta direto para lá, sem passar pela conta corrente. Se caiu em outro lugar, troque aqui.":"Este empréstimo entrou num cofrinho, então já deixei ele marcado. Se pagou de outro lugar, troque aqui."):"Se não lembra para onde foi o dinheiro, deixe assim. O valor só sai da dívida e não mexe em conta, cofrinho nem no mês."}
+    {id:"conta",label:entra?"Entrou em (banco ou cofrinho)":"Saiu de (banco ou cofrinho)",type:"select",options:loanSrcOptions("Não sei / não lembro (só desconta da dívida)"),value:(isJarSrc(l.conta)&&S.cofrinhos.some(j=>"cofre:"+j.id===l.conta))?l.conta:"",wide:true,help:isJarSrc(l.conta)?(entra?"Este dinheiro saiu de um cofrinho, então já deixei ele marcado: a devolução volta direto para lá, sem passar pela conta corrente. Se caiu em outro lugar, troque aqui.":"Este empréstimo entrou num cofrinho, então já deixei ele marcado. Se pagou de outro lugar, troque aqui."):"Se não lembra para onde foi o dinheiro, deixe assim. O valor só sai da dívida e não mexe em conta, cofrinho nem no mês."}
   ],"Registrar", async v=>{
     const valor=money(v.valor,"Informe um valor maior que zero.");
     if(valor>loanFalta(l)) throw new Error(`Falta só ${brl(loanFalta(l))}. Informe até esse valor.`);
-    if(!out && isJarSrc(v.conta)){ const j=S.cofrinhos.find(x=>"cofre:"+x.id===v.conta); if(valor>jarSaldo(j)) throw new Error(`O cofrinho ${j.nome} tem ${brl(jarSaldo(j))}. Pague até esse valor por ele.`); }
+    if(!loanJarSaiu(l) && isJarSrc(v.conta)){ const j=S.cofrinhos.find(x=>"cofre:"+x.id===v.conta); if(valor>jarSaldo(j)) throw new Error(`O cofrinho ${j.nome} tem ${brl(jarSaldo(j))}. Pague até esse valor por ele.`); }
     await store.update("emprestimos",l.id,{pagamentos:[...(l.pagamentos||[]),{id:nid(),valor,data:need(v.data,"Escolha a data."),conta:v.conta}]});
-    if(isJarSrc(v.conta)) setTimeout(()=>dupJarSheet(v.conta,out?"guardar":"retirar",valor,l.pessoa),0);
+    if(isJarSrc(v.conta)) setTimeout(()=>dupJarSheet(v.conta,loanJarSaiu(l)?"guardar":"retirar",valor,l.pessoa),0);
   });
 }
 // se você já tinha lançado a mesma retirada (ou o mesmo depósito) direto no cofrinho, o valor contaria 2 vezes
